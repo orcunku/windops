@@ -1,0 +1,135 @@
+{
+  "name": "WindOps — 2-Hour Fleet Report & Alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            { "field": "hours", "hoursInterval": 2 }
+          ]
+        }
+      },
+      "id": "schedule_trigger",
+      "name": "Every 2 hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 400]
+    },
+    {
+      "parameters": {
+        "command": "cd /opt/windops && python3 run_cycle.py --out /opt/windops/cycles"
+      },
+      "id": "run_cycle",
+      "name": "Run WindOps cycle",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [480, 400],
+      "notes": "Calls the Python entrypoint. All domain logic lives in run_cycle.py; this node just executes it and captures stdout (JSON)."
+    },
+    {
+      "parameters": {
+        "jsCode": "// The runner prints a single JSON line to stdout.\nconst raw = $input.first().json.stdout;\nconst data = JSON.parse(raw);\nreturn [{ json: data }];"
+      },
+      "id": "parse_json",
+      "name": "Parse cycle JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [720, 400]
+    },
+    {
+      "parameters": {
+        "fileSelector": "={{ $json.pdf_path }}",
+        "options": {}
+      },
+      "id": "read_pdf",
+      "name": "Read PDF file",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [960, 260],
+      "notes": "Loads the generated PDF as binary so it can be attached to Slack."
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "channelId": "={{ $env.WINDOPS_MGMT_CHANNEL }}",
+        "options": {
+          "initialComment": "=WindOps 2-hour fleet report — {{ $('Parse cycle JSON').item.json.site }} · {{ $('Parse cycle JSON').item.json.counts.CRITICAL }} critical, {{ $('Parse cycle JSON').item.json.counts.HIGH }} high"
+        },
+        "binaryData": true,
+        "binaryPropertyName": "data"
+      },
+      "id": "slack_mgmt_pdf",
+      "name": "Send PDF to management",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1200, 260],
+      "credentials": {
+        "slackApi": { "id": "REPLACE_WITH_SLACK_CRED_ID", "name": "WindOps Slack" }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "typeValidation": "strict" },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.needs_unit_alerts }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "if_alerts",
+      "name": "Any unit alerts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [960, 540]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "units",
+        "options": {}
+      },
+      "id": "split_units",
+      "name": "Split per turbine",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [1200, 540],
+      "notes": "Fan out: one Slack message per escalated turbine (unit)."
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": "={{ $env.WINDOPS_UNITS_CHANNEL }}",
+        "text": "={{ $json.emoji }} *{{ $json.turbine_id }}* [{{ $json.urgency }}]{{ $json.interlock ? ' · SAFETY INTERLOCK' : '' }} — {{ $json.headline }} (blade {{ $json.blade_pct }}%, {{ $json.active_alarms }} active alarm(s))",
+        "otherOptions": {}
+      },
+      "id": "slack_unit_msg",
+      "name": "Notify unit channel",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1440, 540],
+      "credentials": {
+        "slackApi": { "id": "REPLACE_WITH_SLACK_CRED_ID", "name": "WindOps Slack" }
+      }
+    }
+  ],
+  "connections": {
+    "Every 2 hours": { "main": [[{ "node": "Run WindOps cycle", "type": "main", "index": 0 }]] },
+    "Run WindOps cycle": { "main": [[{ "node": "Parse cycle JSON", "type": "main", "index": 0 }]] },
+    "Parse cycle JSON": {
+      "main": [[
+        { "node": "Read PDF file", "type": "main", "index": 0 },
+        { "node": "Any unit alerts?", "type": "main", "index": 0 }
+      ]]
+    },
+    "Read PDF file": { "main": [[{ "node": "Send PDF to management", "type": "main", "index": 0 }]] },
+    "Any unit alerts?": { "main": [[{ "node": "Split per turbine", "type": "main", "index": 0 }], []] },
+    "Split per turbine": { "main": [[{ "node": "Notify unit channel", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "meta": { "description": "Generates a written PDF fleet report every 2 hours, sends it to a management channel, and fans out per-turbine Slack alerts for HIGH/CRITICAL units. Domain logic is in run_cycle.py; this workflow is a thin scheduler/router." }
+}
