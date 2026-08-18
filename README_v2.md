@@ -1,6 +1,7 @@
 # WindOps v2 — Corrected Model + 2-Hour Reporting Pipeline
 [Live demo](https://windops-za4tgceemjxdpsqcdpfeje.streamlit.app/)
 [Landing page](https://orcunku.github.io/windops/)
+📄 **[Read the case study (PDF)](WindOps_Case_Study.pdf)**
 
 This rebuild fixes the evaluation bug in the classifier and adds an automated
 2-hour reporting pipeline: a written PDF to management plus per-unit Slack
